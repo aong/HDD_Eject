@@ -1,0 +1,85 @@
+name: Build & Release SafeEject
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -match '^v(.+)$') {
+            $version = $Matches[1]
+          } else {
+            $version = "1.0.0"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Publish SafeEject single-file executable
+        shell: pwsh
+        run: |
+          dotnet publish SafeEject/SafeEject.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:Version=${{ steps.ver.outputs.version }} -o publish
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (!(Test-Path $iscc)) {
+            throw "ISCC.exe not found after installation"
+          }
+
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.ver.outputs.version }} installer/SafeEject.iss
+          Get-ChildItem installer/output
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $setupExe = "installer/output/SafeEject-Setup-$ver.exe"
+          $portableExe = "publish/SafeEject.exe"
+
+          $notes = @'
+          ## SafeEject __TAG__ — External HDD Safe Eject Utility for Windows
+
+          ### Downloads
+          - **Windows Installer (แนะนำ):** `SafeEject-Setup-__VER__.exe` — ติดตั้งลง `C:\Program Files\SafeEject` พร้อม Start Menu shortcut, ตัวเลือกเปิดอัตโนมัติตอนบูต (Task Scheduler สิทธิ์ Admin ไม่เด้ง UAC) และตัว Uninstall สะอาด
+          - **Portable Single-File:** `SafeEject.exe` — ไฟล์เดียวเปิดใช้งานได้ทันที (แนะนำให้วางบนไดรฟ์ระบบ `C:`)
+
+          ### Highlights
+          - รองรับ External HDD หลาย Partition (Eject ทั้งลูกพร้อมกัน)
+          - สแกน Handle ระดับ Kernel (`NtQuerySystemInformation`) + หน้าต่าง Explorer (`Shell.Application`) + อ่าน **Kernel-PnP Event ID 225**
+          - `FlushFileBuffers` + Hardware Safe Eject (`CM_Request_Device_EjectW`) พร้อมโหมด `Flush + Dismount & Eject` สำหรับเคส `System (PID 4)`
+          - ต้องติดตั้ง [.NET 8 Windows Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+          '@.Replace('__TAG__', $tag).Replace('__VER__', $ver)
+
+          gh release create $tag $setupExe $portableExe --title "SafeEject $tag" --notes $notes

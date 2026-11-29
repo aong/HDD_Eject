@@ -1,6 +1,8 @@
 ; SafeEject Windows Installer Script (Inno Setup 6)
 #define MyAppName "SafeEject"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "SafeEject"
 #define MyAppExeName "SafeEject.exe"
 

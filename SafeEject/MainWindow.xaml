@@ -1,0 +1,289 @@
+<Window x:Class="SafeEject.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SafeEject — ถอด External HDD อย่างปลอดภัย"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="720"
+        Height="540"
+        MinWidth="600"
+        MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgPrimary}"
+        Foreground="{StaticResource TextPrimary}">
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0" Margin="0,0,12,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Image Grid.Column="0"
+                       Source="pack://application:,,,/Assets/app_icon.png"
+                       Width="40"
+                       Height="40"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       Margin="0,0,12,0"
+                       VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="SafeEject"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimary}" />
+                    <TextBlock Text="สแกนหาโปรเซสที่ล็อกไดรฟ์ • Flush Write Cache • ถอดฮาร์ดแวร์อย่างปลอดภัย (รองรับหลาย Partition)"
+                               FontSize="12"
+                               Foreground="{StaticResource TextSecondary}"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BtnRefresh"
+                        Content="รีเฟรชรายการ"
+                        Style="{StaticResource SecondaryButton}"
+                        Click="BtnRefresh_Click"
+                        Margin="0,0,8,0" />
+                <Button x:Name="BtnHideToTray"
+                        Content="ซ่อนลง Tray"
+                        Style="{StaticResource SecondaryButton}"
+                        Click="BtnHideToTray_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Busy / Progress Banner -->
+        <Border x:Name="ProgressBanner"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                Background="#172554"
+                BorderBrush="#1D4ED8"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,10"
+                Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock x:Name="TxtProgress"
+                           Text="กำลังทำงาน..."
+                           FontSize="13"
+                           FontWeight="Medium"
+                           Foreground="#DBEAFE" />
+                <ProgressBar IsIndeterminate="True"
+                             Height="4"
+                             Margin="0,8,0,0"
+                             Foreground="{StaticResource AccentBlue}"
+                             Background="#1E3A8A"
+                             BorderThickness="0" />
+            </StackPanel>
+        </Border>
+
+        <!-- External Disks List -->
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <Grid>
+                <!-- Empty State -->
+                <Border x:Name="EmptyStatePanel"
+                        Visibility="Collapsed"
+                        Background="{StaticResource BgCard}"
+                        BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="28"
+                        VerticalAlignment="Center">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="ไม่พบ External HDD หรือ USB Drive ที่เชื่อมต่ออยู่"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="เสียบ External HDD แล้วรายการจะอัปเดตอัตโนมัติ (ไดรฟ์ระบบปฏิบัติการ C: จะถูกซ่อนไว้เพื่อความปลอดภัย)"
+                                   FontSize="12.5"
+                                   Foreground="{StaticResource TextSecondary}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,6,0,0"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Disk Cards -->
+                <ItemsControl x:Name="DiskListControl">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{StaticResource BgCard}"
+                                    BorderBrush="{StaticResource BorderSubtle}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="16"
+                                    Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Top Row: Disk Name + Action Buttons -->
+                                    <Grid Grid.Row="0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding FriendlyName}"
+                                                           FontSize="15.5"
+                                                           FontWeight="Bold"
+                                                           Foreground="{StaticResource TextPrimary}" />
+                                                <Border Background="#0C4A6E"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        Margin="8,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BusType}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#7DD3FC" />
+                                                </Border>
+                                                <Border Background="#1E293B"
+                                                        BorderBrush="#475569"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,1"
+                                                        Margin="6,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding PartitionSummary}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextSecondary}" />
+                                                </Border>
+                                            </StackPanel>
+
+                                            <TextBlock FontSize="12"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       Margin="0,3,0,0">
+                                                <Run Text="PhysicalDrive" /><Run Text="{Binding DeviceNumber}" />
+                                                <Run Text=" • ความจุรวม " /><Run Text="{Binding TotalSizeFormatted, Mode=OneWay}" />
+                                                <Run Text=" • ไดรฟ์: " /><Run Text="{Binding DriveLettersSummary, Mode=OneWay}" Foreground="#38BDF8" FontWeight="SemiBold" />
+                                            </TextBlock>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="ตรวจตัวล็อก"
+                                                    Style="{StaticResource SecondaryButton}"
+                                                    Tag="{Binding}"
+                                                    Click="BtnScanDisk_Click"
+                                                    Margin="0,0,8,0"
+                                                    ToolTip="สแกนหาโปรเซสและไฟล์ที่เปิดค้างอยู่บนทุก Partition ของลูกนี้" />
+                                            <Button Content="⏏ Eject ทั้งลูก"
+                                                    Style="{StaticResource PrimaryButton}"
+                                                    Tag="{Binding}"
+                                                    Click="BtnEjectDisk_Click"
+                                                    ToolTip="สแกนตัวล็อก → Flush Cache → Lock → Dismount → ถอดฮาร์ดแวร์อย่างปลอดภัย" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Bottom Row: Partitions List -->
+                                    <ItemsControl Grid.Row="1"
+                                                  ItemsSource="{Binding Volumes}"
+                                                  Margin="0,12,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#0F172A"
+                                                        CornerRadius="6"
+                                                        Padding="10,8"
+                                                        Margin="0,0,0,6">
+                                                    <Grid>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <Grid Grid.Row="0">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{Binding DisplayName}"
+                                                                       FontSize="13"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource TextPrimary}" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding SpaceSummary}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextSecondary}" />
+                                                        </Grid>
+                                                        <ProgressBar Grid.Row="1"
+                                                                     Value="{Binding UsedPercent, Mode=OneWay}"
+                                                                     Maximum="100"
+                                                                     Height="5"
+                                                                     Margin="0,6,0,0"
+                                                                     Foreground="{StaticResource AccentBlue}"
+                                                                     Background="#1E293B"
+                                                                     BorderThickness="0" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Grid>
+        </ScrollViewer>
+
+        <!-- Footer Status Bar -->
+        <Border Grid.Row="3"
+                Background="{StaticResource BgCard}"
+                BorderBrush="{StaticResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,8"
+                Margin="0,10,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="TxtStatus"
+                           Text="พร้อมใช้งาน — ปิดหน้าต่างนี้จะซ่อนโปรแกรมไว้ที่ System Tray (มุมขวาล่าง)"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondary}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+
+                <CheckBox x:Name="ChkRunAtStartup"
+                          Grid.Column="1"
+                          Content="เปิดอัตโนมัติตอนบูต"
+                          Foreground="{StaticResource TextPrimary}"
+                          FontSize="12"
+                          VerticalAlignment="Center"
+                          Margin="12,0,12,0"
+                          Cursor="Hand"
+                          ToolTip="เริ่ม SafeEject ซ่อนไว้ใน System Tray อัตโนมัติทุกครั้งที่เปิด Windows (ผ่าน Task Scheduler สิทธิ์ Admin โดยไม่เด้ง UAC)"
+                          Click="ChkRunAtStartup_Click" />
+
+                <TextBlock x:Name="TxtAdminBadge"
+                           Grid.Column="2"
+                           Text="Administrator ✓"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource AccentGreen}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

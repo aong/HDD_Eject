@@ -84,13 +84,15 @@ public class SafeEjectService
                 string vetoDesc = Win32Native.GetVetoTypeDescription(vetoType);
                 string vetoDetail = !string.IsNullOrWhiteSpace(vetoName) ? $" ({vetoName})" : string.Empty;
 
-                bool onlySystemBlocking = mergedBlockers.Count > 0 && mergedBlockers.All(p => !p.CanSafelyClose);
-                string msg = onlySystemBlocking
-                    ? $"ไม่พบโปรแกรมผู้ใช้ค้างอยู่ แต่ Windows Kernel (System PID 4) ยังถือ Volume {disk.DriveLettersSummary} ค้างไว้"
+                bool onlyUnclosableBlocking = mergedBlockers.Count > 0 && mergedBlockers.All(p => !p.CanSafelyClose);
+                string blockerNames = string.Join(", ", mergedBlockers.Select(p => $"{p.ProcessName} (PID {p.ProcessId})"));
+
+                string msg = onlyUnclosableBlocking
+                    ? $"ไม่พบโปรแกรมผู้ใช้ค้างอยู่ แต่โปรเซสระบบ/แอนตี้ไวรัส ({blockerNames}) ยังถือ Volume {disk.DriveLettersSummary} ค้างไว้"
                     : $"Windows ปฏิเสธการถอดฮาร์ดแวร์: {vetoDesc}{vetoDetail}";
 
-                string details = onlySystemBlocking
-                    ? "มักเกิดจาก NTFS metadata / Write Cache ของ Windows ที่ยังไม่ปล่อย Volume — สามารถกด \"Flush + Dismount & Eject\" เพื่อปลด Volume และถอดฮาร์ดแวร์อย่างปลอดภัยได้"
+                string details = onlyUnclosableBlocking
+                    ? "โปรเซสแอนตี้ไวรัส (เช่น McAfee) หรือ System (PID 4) ไม่สามารถสั่งปิดได้โดยตรง — สามารถกด \"Yes\" เพื่อทำ Flush Cache + Dismount Volume และสั่งถอดฮาร์ดแวร์อย่างปลอดภัยได้"
                     : $"CM_Request_Device_EjectW คืนค่า 0x{cr:X}";
 
                 return new EjectResult

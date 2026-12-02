@@ -100,10 +100,16 @@ public static class KernelPnPReader
 
             bool isDllHost = shortName.Equals("dllhost", StringComparison.OrdinalIgnoreCase);
 
+            bool isSecurityProtected = IsProtectedSecurityProcess(shortName, rawProcessName, commandLine);
+
             LockCategory category;
             if (pid <= 4 || shortName.Equals("System", StringComparison.OrdinalIgnoreCase))
             {
                 category = LockCategory.SystemCritical;
+            }
+            else if (isSecurityProtected)
+            {
+                category = LockCategory.SecurityProtected;
             }
             else if (isExplorerFactory)
             {
@@ -141,6 +147,10 @@ public static class KernelPnPReader
             {
                 windowTitle = "COM Surrogate (Thumbnail / Shell Extension)";
             }
+            else if (isSecurityProtected)
+            {
+                windowTitle = "Antivirus / Firewall Protected Service";
+            }
             else if (pid == 4)
             {
                 windowTitle = "Windows Kernel (NTFS / Write Cache)";
@@ -163,5 +173,28 @@ public static class KernelPnPReader
         {
             return null;
         }
+    }
+
+    private static bool IsProtectedSecurityProcess(string shortName, string rawProcessName, string commandLine)
+    {
+        string[] knownSecurityProcs =
+        {
+            "mc-fw-host", "mcshield", "mfefire", "mfevtps", "mcapexe", "mcupdmgr", "mc-wps",
+            "msmpeng", "nissrv", "securityhealthservice",
+            "ekrn", "avp", "avpui", "bdservicehost", "bdagent",
+            "avastsvc", "avgsvc", "nortonsecurity", "ns", "mbamservice"
+        };
+
+        if (knownSecurityProcs.Any(p => shortName.Equals(p, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        string combined = $"{rawProcessName} {commandLine}";
+        string[] knownSecurityFolders =
+        {
+            "\\McAfee\\", "\\Windows Defender\\", "\\Kaspersky", "\\Bitdefender\\",
+            "\\ESET\\", "\\Avast Software\\", "\\AVG\\", "\\Norton", "\\Malwarebytes\\"
+        };
+
+        return knownSecurityFolders.Any(f => combined.Contains(f, StringComparison.OrdinalIgnoreCase));
     }
 }

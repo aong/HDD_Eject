@@ -267,6 +267,12 @@ public partial class MainWindow : Window
                 continue;
             }
 
+            if (dialog.UserAction == LockingDialogAction.FlushDismountAndEject)
+            {
+                await ExecuteFlushDismountAndEjectAsync(disk);
+                return;
+            }
+
             if (dialog.UserAction == LockingDialogAction.CloseSelectedAndEject)
             {
                 var selected = dialog.SelectedProcesses;
@@ -363,6 +369,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        await ExecuteFlushDismountAndEjectAsync(disk);
+    }
+
+    private async Task ExecuteFlushDismountAndEjectAsync(ExternalDiskInfo disk)
+    {
         var progress = new Progress<string>(msg =>
         {
             TxtProgress.Text = msg;

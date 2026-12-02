@@ -73,6 +73,7 @@ public enum LockCategory
     UserApp,
     Explorer,
     WindowsService,
+    SecurityProtected,
     SystemCritical
 }
 
@@ -90,7 +91,7 @@ public class LockingProcessInfo : INotifyPropertyChanged
     public bool IsExplorerWindowOnly { get; set; }
     public bool IsExplorerFactoryHelper { get; set; }
 
-    public bool CanSafelyClose => Category != LockCategory.SystemCritical;
+    public bool CanSafelyClose => Category is not (LockCategory.SystemCritical or LockCategory.SecurityProtected);
 
     public bool IsSelected
     {
@@ -116,6 +117,7 @@ public class LockingProcessInfo : INotifyPropertyChanged
         LockCategory.Explorer when IsExplorerFactoryHelper => "Explorer Helper (ปิดได้อย่างปลอดภัย)",
         LockCategory.Explorer => "Explorer (ปิดเฉพาะหน้าต่าง)",
         LockCategory.WindowsService => "Windows Service / COM",
+        LockCategory.SecurityProtected => "แอนตี้ไวรัส / ป้องกันตัวเอง (ปิดไม่ได้)",
         LockCategory.SystemCritical => "ระบบ (ห้ามปิด)",
         _ => "อื่นๆ"
     };
@@ -126,7 +128,8 @@ public class LockingProcessInfo : INotifyPropertyChanged
         LockCategory.Explorer when IsExplorerFactoryHelper => "เป็นโปรเซสย่อยของ Explorer (/factory) สามารถปิดได้โดยไม่กระทบ Taskbar หรือหน้าจอหลัก",
         LockCategory.Explorer => "จะปิดเฉพาะหน้าต่าง File Explorer ที่เปิดไดรฟ์นี้อยู่ (ไม่ปิด Taskbar)",
         LockCategory.WindowsService => "เป็นเซอร์วิสเบื้องหลังของ Windows (เช่น COM Surrogate / Thumbnail / Indexer) ปิดได้ปลอดภัย",
-        LockCategory.SystemCritical => "โปรเซสสำคัญของระบบปฏิบัติการ (PID 4) ห้ามสั่งปิด — ใช้โหมด Flush Cache + Dismount แทนได้",
+        LockCategory.SecurityProtected => "เป็นเซอร์วิสแอนตี้ไวรัส/ไฟร์วอลล์ที่มีระบบป้องกันตัวเอง (Windows ไม่อนุญาตให้สั่ง Kill) — แนะนำให้กดปุ่ม \"Flush + Dismount & Eject\" แทน",
+        LockCategory.SystemCritical => "โปรเซสสำคัญของระบบปฏิบัติการ (PID 4) ห้ามสั่งปิด — กดปุ่ม \"Flush + Dismount & Eject\" แทนได้",
         _ => string.Empty
     };
 

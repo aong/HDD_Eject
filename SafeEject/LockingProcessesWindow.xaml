@@ -126,6 +126,12 @@
                         Style="{StaticResource SecondaryButton}"
                         Click="BtnCancel_Click"
                         Margin="0,0,8,0" />
+                <Button x:Name="BtnFlushDismount"
+                        Content="Flush + Dismount &amp; Eject"
+                        Style="{StaticResource PrimaryButton}"
+                        Click="BtnFlushDismount_Click"
+                        Margin="0,0,8,0"
+                        ToolTip="ใช้เมื่อติดเฉพาะแอนตี้ไวรัส (เช่น McAfee) หรือ System (PID 4) ที่ปิดไม่ได้ — จะ Flush แคชทั้งหมดก่อน Dismount Volume และสั่งถอดฮาร์ดแวร์" />
                 <Button x:Name="BtnCloseAndEject"
                         Content="ปิดรายการที่เลือก แล้ว Eject"
                         Style="{StaticResource DangerButton}"

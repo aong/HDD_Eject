@@ -1,5 +1,7 @@
 using System.Drawing;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using SafeEject.Models;
 using SafeEject.Native;
 using SafeEject.Services;
@@ -15,6 +17,10 @@ public partial class App : System.Windows.Application
     private Icon? _trayIcon;
     private MainWindow? _mainWindow;
 
+    // Cached snapshots so right-clicking the System Tray never blocks the UI thread
+    private volatile List<ExternalDiskInfo> _cachedDisks = new();
+    private volatile bool _cachedStartupEnabled;
+
     public ExternalDiskService DiskService { get; } = new();
     public HandleScannerService ScannerService { get; } = new();
     public StartupService StartupService { get; } = new();
@@ -25,8 +31,14 @@ public partial class App : System.Windows.Application
         EjectService = new SafeEjectService(ScannerService);
     }
 
+    public void UpdateCachedDisks(List<ExternalDiskInfo> disks) => _cachedDisks = disks;
+    public void UpdateCachedStartup(bool enabled) => _cachedStartupEnabled = enabled;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Prevent WPF DirectX black-window bug on hybrid GPU laptops (e.g. after sleep or hidden tray start)
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+
         base.OnStartup(e);
 
         // Silent CLI flags used by the Windows Installer / Uninstaller
@@ -62,6 +74,13 @@ public partial class App : System.Windows.Application
         _mainWindow = new MainWindow(this);
         SetupTrayIcon();
 
+        // Warm up cached disk list and startup status in the background (never block UI thread)
+        _ = Task.Run(() =>
+        {
+            try { _cachedDisks = DiskService.GetExternalDisks(); } catch { }
+            try { _cachedStartupEnabled = StartupService.IsEnabled(); } catch { }
+        });
+
         bool startMinimized = e.Args.Any(a =>
             a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)
             || a.Equals("/minimized", StringComparison.OrdinalIgnoreCase));
@@ -86,7 +105,7 @@ public partial class App : System.Windows.Application
         {
             if (args.Button == Forms.MouseButtons.Left)
             {
-                Dispatcher.Invoke(ToggleMainWindow);
+                Dispatcher.BeginInvoke(ToggleMainWindow);
             }
         };
 
@@ -102,7 +121,7 @@ public partial class App : System.Windows.Application
         var header = new Forms.ToolStripMenuItem("External Drives ที่เชื่อมต่ออยู่") { Enabled = false };
         menu.Items.Add(header);
 
-        var disks = DiskService.GetExternalDisks();
+        var disks = _cachedDisks;
         if (disks.Count == 0)
         {
             menu.Items.Add(new Forms.ToolStripMenuItem("  (ไม่พบ External HDD / USB)") { Enabled = false });
@@ -132,31 +151,45 @@ public partial class App : System.Windows.Application
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var openItem = new Forms.ToolStripMenuItem("เปิดหน้าต่าง SafeEject");
-        openItem.Click += (_, _) => Dispatcher.Invoke(ShowMainWindow);
+        openItem.Click += (_, _) => Dispatcher.BeginInvoke(ShowMainWindow);
         menu.Items.Add(openItem);
 
         var refreshItem = new Forms.ToolStripMenuItem("รีเฟรชรายการไดรฟ์");
-        refreshItem.Click += (_, _) => Dispatcher.Invoke(() => _mainWindow?.RefreshDisks());
+        refreshItem.Click += (_, _) => Dispatcher.BeginInvoke(() => _ = _mainWindow?.RefreshDisksAsync());
         menu.Items.Add(refreshItem);
 
         var startupItem = new Forms.ToolStripMenuItem("เปิดอัตโนมัติตอนบูต Windows")
         {
-            Checked = StartupService.IsEnabled()
+            Checked = _cachedStartupEnabled
         };
-        startupItem.Click += (_, _) => Dispatcher.Invoke(() =>
+        startupItem.Click += (_, _) =>
         {
             bool target = !startupItem.Checked;
-            var (ok, msg) = StartupService.SetEnabled(target);
-            _mainWindow?.SyncStartupCheckbox();
-            ShowTrayNotification(ok ? "ตั้งค่า Startup" : "ตั้งค่า Startup ไม่สำเร็จ", msg, isError: !ok);
-        });
+            _ = Task.Run(() =>
+            {
+                var (ok, msg) = StartupService.SetEnabled(target);
+                if (ok) _cachedStartupEnabled = target;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    _ = _mainWindow?.SyncStartupCheckboxAsync();
+                    ShowTrayNotification(ok ? "ตั้งค่า Startup" : "ตั้งค่า Startup ไม่สำเร็จ", msg, isError: !ok);
+                });
+            });
+        };
         menu.Items.Add(startupItem);
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var exitItem = new Forms.ToolStripMenuItem("ออกจากโปรแกรม");
-        exitItem.Click += (_, _) => Dispatcher.Invoke(ExitApplication);
+        exitItem.Click += (_, _) => Dispatcher.BeginInvoke(ExitApplication);
         menu.Items.Add(exitItem);
+
+        // Refresh cache in background for next menu open (0ms UI block)
+        _ = Task.Run(() =>
+        {
+            try { _cachedDisks = DiskService.GetExternalDisks(); } catch { }
+            try { _cachedStartupEnabled = StartupService.IsEnabled(); } catch { }
+        });
     }
 
     public void ShowTrayNotification(string title, string message, bool isError = false)
@@ -185,11 +218,14 @@ public partial class App : System.Windows.Application
     public void ShowMainWindow()
     {
         if (_mainWindow is null) return;
-        _mainWindow.RefreshDisks();
         _mainWindow.Show();
         if (_mainWindow.WindowState == WindowState.Minimized)
             _mainWindow.WindowState = WindowState.Normal;
         _mainWindow.Activate();
+
+        // Refresh asynchronously AFTER window is visible so UI paints immediately
+        _ = _mainWindow.RefreshDisksAsync();
+        _ = _mainWindow.SyncStartupCheckboxAsync();
     }
 
     public void ExitApplication()

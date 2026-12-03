@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private readonly App _app;
     private readonly DispatcherTimer _deviceChangeDebounce;
     private bool _isBusy;
+    private bool _isRefreshing;
 
     public bool AllowClose { get; set; }
 
@@ -23,18 +24,21 @@ public partial class MainWindow : Window
 
         _deviceChangeDebounce = new DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(600)
+            Interval = TimeSpan.FromMilliseconds(700)
         };
-        _deviceChangeDebounce.Tick += (_, _) =>
+        _deviceChangeDebounce.Tick += async (_, _) =>
         {
             _deviceChangeDebounce.Stop();
             if (!_isBusy)
-                RefreshDisks();
+                await RefreshDisksAsync();
         };
 
         UpdateAdminBadge();
-        SyncStartupCheckbox();
-        Loaded += (_, _) => RefreshDisks();
+        Loaded += async (_, _) =>
+        {
+            await SyncStartupCheckboxAsync();
+            await RefreshDisksAsync();
+        };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -81,20 +85,36 @@ public partial class MainWindow : Window
         TxtAdminBadge.Text = isAdmin ? "Administrator ✓" : "Standard User (สิทธิ์จำกัด)";
     }
 
-    public void RefreshDisks()
+    public async Task RefreshDisksAsync()
     {
+        if (_isRefreshing) return;
+        _isRefreshing = true;
+        BtnRefresh.IsEnabled = false;
+        if (!_isBusy)
+            TxtStatus.Text = "กำลังค้นหา External HDD / USB ...";
+
         try
         {
-            var disks = _app.DiskService.GetExternalDisks();
+            var disks = await Task.Run(() => _app.DiskService.GetExternalDisks());
+            _app.UpdateCachedDisks(disks);
             DiskListControl.ItemsSource = disks;
             EmptyStatePanel.Visibility = disks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            TxtStatus.Text = disks.Count == 0
-                ? "ไม่พบ External HDD / USB ที่เชื่อมต่ออยู่"
-                : $"พบ External Disk จำนวน {disks.Count} ลูก (อัปเดตล่าสุด {DateTime.Now:HH:mm:ss})";
+            if (!_isBusy)
+            {
+                TxtStatus.Text = disks.Count == 0
+                    ? "ไม่พบ External HDD / USB ที่เชื่อมต่ออยู่"
+                    : $"พบ External Disk จำนวน {disks.Count} ลูก (อัปเดตล่าสุด {DateTime.Now:HH:mm:ss})";
+            }
         }
         catch (Exception ex)
         {
             TxtStatus.Text = $"เกิดข้อผิดพลาดในการอ่านรายการไดรฟ์: {ex.Message}";
+        }
+        finally
+        {
+            _isRefreshing = false;
+            if (!_isBusy)
+                BtnRefresh.IsEnabled = true;
         }
     }
 
@@ -102,7 +122,7 @@ public partial class MainWindow : Window
     {
         _isBusy = busy;
         ProgressBanner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        BtnRefresh.IsEnabled = !busy;
+        BtnRefresh.IsEnabled = !busy && !_isRefreshing;
         DiskListControl.IsEnabled = !busy;
         if (!string.IsNullOrWhiteSpace(message))
         {
@@ -111,10 +131,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BtnRefresh_Click(object sender, RoutedEventArgs e)
+    private async void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy) return;
-        RefreshDisks();
+        await RefreshDisksAsync();
     }
 
     private void BtnHideToTray_Click(object sender, RoutedEventArgs e)
@@ -122,21 +142,44 @@ public partial class MainWindow : Window
         Hide();
     }
 
-    public void SyncStartupCheckbox()
+    public async Task SyncStartupCheckboxAsync()
     {
-        ChkRunAtStartup.IsChecked = _app.StartupService.IsEnabled();
+        try
+        {
+            bool enabled = await Task.Run(() => _app.StartupService.IsEnabled());
+            _app.UpdateCachedStartup(enabled);
+            ChkRunAtStartup.IsChecked = enabled;
+        }
+        catch
+        {
+            // Ignore
+        }
     }
 
-    private void ChkRunAtStartup_Click(object sender, RoutedEventArgs e)
+    private async void ChkRunAtStartup_Click(object sender, RoutedEventArgs e)
     {
         bool desired = ChkRunAtStartup.IsChecked == true;
-        var (ok, msg) = _app.StartupService.SetEnabled(desired);
-        TxtStatus.Text = msg;
+        ChkRunAtStartup.IsEnabled = false;
+        TxtStatus.Text = desired ? "กำลังตั้งค่าเปิดอัตโนมัติตอนบูต..." : "กำลังปิดการเปิดอัตโนมัติ...";
 
-        if (!ok)
+        try
         {
-            ChkRunAtStartup.IsChecked = !desired;
-            System.Windows.MessageBox.Show(msg, "ตั้งค่าเปิดอัตโนมัติไม่สำเร็จ", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var (ok, msg) = await Task.Run(() => _app.StartupService.SetEnabled(desired));
+            TxtStatus.Text = msg;
+
+            if (ok)
+            {
+                _app.UpdateCachedStartup(desired);
+            }
+            else
+            {
+                ChkRunAtStartup.IsChecked = !desired;
+                System.Windows.MessageBox.Show(msg, "ตั้งค่าเปิดอัตโนมัติไม่สำเร็จ", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            ChkRunAtStartup.IsEnabled = true;
         }
     }
 
@@ -200,7 +243,7 @@ public partial class MainWindow : Window
             {
                 TxtStatus.Text = result.Message;
                 _app.ShowTrayNotification("SafeEject สำเร็จ", result.Message, isError: false);
-                RefreshDisks();
+                await RefreshDisksAsync();
                 return;
             }
 
@@ -223,7 +266,7 @@ public partial class MainWindow : Window
                 : $"{result.Message}\n\nรายละเอียดเพิ่มเติม:\n{result.Details}";
 
             System.Windows.MessageBox.Show(body, "ยังไม่สามารถ Eject ได้", MessageBoxButton.OK, MessageBoxImage.Warning);
-            RefreshDisks();
+            await RefreshDisksAsync();
         }
         catch (Exception ex)
         {
@@ -313,7 +356,7 @@ public partial class MainWindow : Window
         {
             TxtStatus.Text = result.Message;
             _app.ShowTrayNotification("SafeEject สำเร็จ", result.Message, isError: false);
-            RefreshDisks();
+            await RefreshDisksAsync();
             return;
         }
 
@@ -343,7 +386,7 @@ public partial class MainWindow : Window
             ? result.Message
             : $"{result.Message}\n\nรายละเอียดเพิ่มเติม:\n{result.Details}";
         System.Windows.MessageBox.Show(body, "ยังไม่สามารถ Eject ได้", MessageBoxButton.OK, MessageBoxImage.Warning);
-        RefreshDisks();
+        await RefreshDisksAsync();
     }
 
     private async Task HandleSystemOnlyBlockPromptAsync(ExternalDiskInfo disk, EjectResult result)
@@ -390,7 +433,7 @@ public partial class MainWindow : Window
             {
                 TxtStatus.Text = dismountResult.Message;
                 _app.ShowTrayNotification("SafeEject สำเร็จ", dismountResult.Message, isError: false);
-                RefreshDisks();
+                await RefreshDisksAsync();
                 return;
             }
 
@@ -408,7 +451,7 @@ public partial class MainWindow : Window
                 "ยังไม่สามารถ Eject ได้",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
-            RefreshDisks();
+            await RefreshDisksAsync();
         }
         catch (Exception ex)
         {

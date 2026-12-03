@@ -150,9 +150,17 @@ public class StartupService
         };
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("ไม่สามารถเรียก schtasks.exe ได้");
-        string stdout = proc.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(10000);
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+
+        if (!proc.WaitForExit(5000))
+        {
+            try { proc.Kill(); } catch { }
+            return (-1, "schtasks.exe timeout");
+        }
+
+        string stdout = stdoutTask.GetAwaiter().GetResult();
+        string stderr = stderrTask.GetAwaiter().GetResult();
 
         return (proc.ExitCode, string.IsNullOrWhiteSpace(stderr) ? stdout : $"{stdout} {stderr}");
     }

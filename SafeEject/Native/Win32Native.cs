@@ -20,6 +20,8 @@ internal static class Win32Native
     public const uint IOCTL_STORAGE_MEDIA_REMOVAL = 0x002D4804;
     public const uint IOCTL_STORAGE_EJECT_MEDIA = 0x002D4808;
     public const uint IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C;
+    public const uint IOCTL_DISK_SET_DISK_ATTRIBUTES = 0x0007C0F4;
+    public const ulong DISK_ATTRIBUTE_OFFLINE = 0x0000000000000001;
     public const uint FSCTL_LOCK_VOLUME = 0x00090018;
     public const uint FSCTL_UNLOCK_VOLUME = 0x0009001C;
     public const uint FSCTL_DISMOUNT_VOLUME = 0x00090020;
@@ -192,7 +194,7 @@ internal static class Win32Native
     public static extern uint CM_Request_Device_EjectW(
         uint dnDevInst,
         out int pVetoType,
-        StringBuilder pszVetoName,
+        [Out] char[] pszVetoName,
         int ulNameLength,
         uint ulFlags);
 
@@ -238,6 +240,22 @@ internal static class Win32Native
         IntPtr ReturnLength);
 
     // --- Structs ---
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SET_DISK_ATTRIBUTES
+    {
+        public uint Version;        // Marshal.SizeOf<SET_DISK_ATTRIBUTES>() == 40
+        public byte Persist;        // 0 = false (in-memory only; disk comes back online automatically on replug)
+        public byte Reserved1_0;
+        public byte Reserved1_1;
+        public byte Reserved1_2;
+        public ulong Attributes;
+        public ulong AttributesMask;
+        public uint Reserved2_0;
+        public uint Reserved2_1;
+        public uint Reserved2_2;
+        public uint Reserved2_3;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct STORAGE_DEVICE_NUMBER
     {

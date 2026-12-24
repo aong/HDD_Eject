@@ -177,8 +177,11 @@ public class SafeEjectService
                 IntPtr.Zero);
         }
 
-        // Brief pause after closing dismounted volume handles
-        Thread.Sleep(300);
+        // 5. Take the physical disk offline temporarily (Persist = 0 so it auto-mounts normally on next plug-in)
+        SetPhysicalDiskOfflineTemporary(disk.DeviceNumber, progress);
+
+        // Brief pause after closing dismounted volume & disk handles
+        Thread.Sleep(350);
 
         if (disk.RemovableParentDevInst != 0)
         {
@@ -243,12 +246,56 @@ public class SafeEjectService
         }
     }
 
+    private static void SetPhysicalDiskOfflineTemporary(int deviceNumber, IProgress<string>? progress)
+    {
+        progress?.Report($"กำลังตั้ง PhysicalDrive{deviceNumber} เป็น Offline ชั่วคราว...");
+        using var hDisk = Win32Native.CreateFileW(
+            $@"\\.\PhysicalDrive{deviceNumber}",
+            Win32Native.GENERIC_READ | Win32Native.GENERIC_WRITE,
+            Win32Native.FILE_SHARE_READ | Win32Native.FILE_SHARE_WRITE,
+            IntPtr.Zero,
+            Win32Native.OPEN_EXISTING,
+            0,
+            IntPtr.Zero);
+
+        if (hDisk.IsInvalid)
+            return;
+
+        int size = Marshal.SizeOf<Win32Native.SET_DISK_ATTRIBUTES>();
+        var attrs = new Win32Native.SET_DISK_ATTRIBUTES
+        {
+            Version = (uint)size,
+            Persist = 0, // Non-persistent: auto-mounts normally next time USB is plugged in
+            Attributes = Win32Native.DISK_ATTRIBUTE_OFFLINE,
+            AttributesMask = Win32Native.DISK_ATTRIBUTE_OFFLINE
+        };
+
+        IntPtr buf = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(attrs, buf, false);
+            Win32Native.DeviceIoControl(
+                hDisk,
+                Win32Native.IOCTL_DISK_SET_DISK_ATTRIBUTES,
+                buf,
+                (uint)size,
+                IntPtr.Zero,
+                0,
+                out _,
+                IntPtr.Zero);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buf);
+        }
+    }
+
     private static (bool Success, uint CrCode, int VetoType, string VetoName) RequestHardwareEject(
         ExternalDiskInfo disk,
         IProgress<string>? progress,
         int retries)
     {
-        var vetoName = new StringBuilder(512);
+        var vetoBuf = new char[512];
         int lastVetoType = 0;
         uint lastCr = 0;
 
@@ -258,12 +305,12 @@ public class SafeEjectService
                 ? $"กำลังสั่ง Hardware Safe Eject สำหรับ {disk.FriendlyName} ..."
                 : $"กำลังลอง Hardware Safe Eject อีกครั้ง ({attempt + 1}/{retries}) ...");
 
-            vetoName.Clear();
+            Array.Clear(vetoBuf, 0, vetoBuf.Length);
             lastCr = Win32Native.CM_Request_Device_EjectW(
                 disk.RemovableParentDevInst,
                 out lastVetoType,
-                vetoName,
-                vetoName.Capacity,
+                vetoBuf,
+                vetoBuf.Length,
                 0);
 
             if (lastCr == Win32Native.CR_SUCCESS && lastVetoType == 0)
@@ -274,7 +321,12 @@ public class SafeEjectService
             Thread.Sleep(350);
         }
 
-        return (false, lastCr, lastVetoType, vetoName.ToString());
+        int nullIdx = Array.IndexOf(vetoBuf, '\0');
+        string cleanVetoName = nullIdx >= 0
+            ? new string(vetoBuf, 0, nullIdx).Trim()
+            : new string(vetoBuf).Trim();
+
+        return (false, lastCr, lastVetoType, cleanVetoName);
     }
 
     private static List<LockingProcessInfo> MergeBlockers(

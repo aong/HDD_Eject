@@ -372,28 +372,29 @@ public class ExternalDiskService
     }
 
     /// <summary>
-    /// Walks up the PnP device tree from the Disk device node to find the removable ancestor
-    /// (typically the USB Mass Storage / UAS device node) that Windows safely ejects.
+    /// Walks up the PnP device tree from the Disk device node to find the FIRST removable ancestor
+    /// (the USB Mass Storage / UAS device node for THIS specific disk).
+    /// Stopping at the first removable ancestor prevents accidentally walking up to a parent USB Hub!
     /// </summary>
     private static uint FindRemovableEjectTarget(uint diskDevInst)
     {
+        // Check parent first (for USBSTOR\DISK and SCSI\DISK UAS drives, the immediate parent
+        // is USB\VID_xxxx&PID_xxxx\serial, which is the exact device Windows Safely Remove ejects).
         uint current = diskDevInst;
-        uint bestRemovable = 0;
-
-        for (int depth = 0; depth < 6; depth++)
+        for (int depth = 0; depth < 3; depth++)
         {
-            if (IsDevNodeRemovable(current))
-            {
-                bestRemovable = current;
-            }
-
             if (Win32Native.CM_Get_Parent(out uint parent, current, 0) != Win32Native.CR_SUCCESS || parent == 0)
                 break;
 
             current = parent;
+            if (IsDevNodeRemovable(current))
+            {
+                return current;
+            }
         }
 
-        return bestRemovable;
+        // Fallback: if disk node itself is marked removable (e.g., SD card reader slot), use it
+        return IsDevNodeRemovable(diskDevInst) ? diskDevInst : 0;
     }
 
     private static bool IsDevNodeRemovable(uint devInst)

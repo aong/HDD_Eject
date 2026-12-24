@@ -158,10 +158,19 @@ public class SafeEjectService
                 out _,
                 IntPtr.Zero);
 
-            // 3. Dismount volume cleanly so NTFS drops its kernel mount
+            // 3. Dismount volume cleanly so NTFS/exFAT drops its kernel mount
             Win32Native.DeviceIoControl(
                 hVol,
                 Win32Native.FSCTL_DISMOUNT_VOLUME,
+                IntPtr.Zero, 0,
+                IntPtr.Zero, 0,
+                out _,
+                IntPtr.Zero);
+
+            // 4. Take volume offline so Windows cannot auto-remount it before CM_Request_Device_EjectW runs
+            Win32Native.DeviceIoControl(
+                hVol,
+                Win32Native.IOCTL_VOLUME_OFFLINE,
                 IntPtr.Zero, 0,
                 IntPtr.Zero, 0,
                 out _,

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="1.0.0.0" name="SafeEject.app" />
+  <assemblyIdentity version="2.0.0.0" name="SafeEject.app" />
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Required for inspecting cross-process file handles, flushing buffers, locking volumes, and hardware eject -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- Microsoft Store compliant: runs as Standard User by default; elevates on-demand only when deep unlock is requested -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

@@ -5,6 +5,8 @@ publish/
 
 # Installer build output (distribute via GitHub Releases instead)
 installer/output/
+msix/staging/
+msix/output/
 
 # Visual Studio / IDE files
 .vs/

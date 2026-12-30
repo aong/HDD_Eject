@@ -1,10 +1,18 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using SafeEject.Services;
 
 namespace SafeEject.Models;
 
-public class ExternalDiskInfo
+public class ExternalDiskInfo : INotifyPropertyChanged
 {
+    private bool _isBusy;
+    private string _busyMessage = string.Empty;
+    private bool _isBlockerPanelOpen;
+    private string _inlineBannerText = string.Empty;
+    private bool _inlineBannerIsSuccess;
+
     public int DeviceNumber { get; set; }
     public uint DiskDevInst { get; set; }
     public uint RemovableParentDevInst { get; set; }
@@ -13,18 +21,83 @@ public class ExternalDiskInfo
     public string SerialNumber { get; set; } = string.Empty;
     public long TotalSizeBytes { get; set; }
     public List<VolumeInfo> Volumes { get; set; } = new();
+    public ObservableCollection<LockingProcessInfo> BlockingProcesses { get; } = new();
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        set { if (_isBusy != value) { _isBusy = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsActionEnabled)); } }
+    }
+
+    public bool IsActionEnabled => !_isBusy;
+
+    public string BusyMessage
+    {
+        get => _busyMessage;
+        set { if (_busyMessage != value) { _busyMessage = value; OnPropertyChanged(); } }
+    }
+
+    public bool IsBlockerPanelOpen
+    {
+        get => _isBlockerPanelOpen;
+        set { if (_isBlockerPanelOpen != value) { _isBlockerPanelOpen = value; OnPropertyChanged(); } }
+    }
+
+    public string InlineBannerText
+    {
+        get => _inlineBannerText;
+        set { if (_inlineBannerText != value) { _inlineBannerText = value; OnPropertyChanged(); } }
+    }
+
+    public bool InlineBannerIsSuccess
+    {
+        get => _inlineBannerIsSuccess;
+        set { if (_inlineBannerIsSuccess != value) { _inlineBannerIsSuccess = value; OnPropertyChanged(); } }
+    }
+
+    public bool HasClosableBlockers => BlockingProcesses.Any(p => p.CanSafelyClose);
+    public bool HasAnyBlockers => BlockingProcesses.Count > 0;
+
+    public void SetBlockers(IEnumerable<LockingProcessInfo> blockers, string bannerText, bool isSuccess = false)
+    {
+        BlockingProcesses.Clear();
+        foreach (var b in blockers)
+            BlockingProcesses.Add(b);
+
+        InlineBannerText = bannerText;
+        InlineBannerIsSuccess = isSuccess;
+        IsBlockerPanelOpen = true;
+        OnPropertyChanged(nameof(HasClosableBlockers));
+        OnPropertyChanged(nameof(HasAnyBlockers));
+    }
+
+    public void ClearInlinePanel()
+    {
+        BlockingProcesses.Clear();
+        InlineBannerText = string.Empty;
+        IsBlockerPanelOpen = false;
+        OnPropertyChanged(nameof(HasClosableBlockers));
+        OnPropertyChanged(nameof(HasAnyBlockers));
+    }
 
     public string DriveLettersSummary =>
         Volumes.Count > 0
             ? string.Join(", ", Volumes.Select(v => v.DriveLetter))
-            : "(ไม่มี Drive Letter)";
+            : "(No Drive Letter)";
 
     public string TotalSizeFormatted => FormatBytes(TotalSizeBytes);
 
     public string PartitionSummary =>
         Volumes.Count == 1
-            ? "1 Partition"
-            : $"{Volumes.Count} Partitions";
+            ? LocalizationService.Instance.Get("PartitionsSingle")
+            : LocalizationService.Instance.Format("PartitionsMulti", Volumes.Count);
+
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(PartitionSummary));
+        foreach (var v in Volumes) v.RefreshLocalizedText();
+        foreach (var p in BlockingProcesses) p.RefreshLocalizedText();
+    }
 
     public static string FormatBytes(long bytes)
     {
@@ -39,17 +112,21 @@ public class ExternalDiskInfo
         }
         return $"{size:0.##} {units[unit]}";
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }
 
-public class VolumeInfo
+public class VolumeInfo : INotifyPropertyChanged
 {
-    public string DriveLetter { get; set; } = string.Empty; // e.g. "E:"
+    public string DriveLetter { get; set; } = string.Empty;
     public string RootPath => DriveLetter.EndsWith('\\') ? DriveLetter : DriveLetter + "\\";
     public string VolumeLabel { get; set; } = string.Empty;
     public string FileSystem { get; set; } = string.Empty;
     public long TotalSizeBytes { get; set; }
     public long FreeSpaceBytes { get; set; }
-    public string NtDevicePath { get; set; } = string.Empty; // e.g. "\Device\HarddiskVolume5"
+    public string NtDevicePath { get; set; } = string.Empty;
     public string VolumeGuidPath { get; set; } = string.Empty;
 
     public long UsedSizeBytes => Math.Max(0, TotalSizeBytes - FreeSpaceBytes);
@@ -64,8 +141,17 @@ public class VolumeInfo
 
     public string SpaceSummary =>
         TotalSizeBytes > 0
-            ? $"ว่าง {ExternalDiskInfo.FormatBytes(FreeSpaceBytes)} / {ExternalDiskInfo.FormatBytes(TotalSizeBytes)} ({FileSystem})"
+            ? LocalizationService.Instance.Format("SpaceFormat",
+                ExternalDiskInfo.FormatBytes(FreeSpaceBytes),
+                ExternalDiskInfo.FormatBytes(TotalSizeBytes),
+                FileSystem)
             : FileSystem;
+
+    public void RefreshLocalizedText() => OnPropertyChanged(nameof(SpaceSummary));
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }
 
 public enum LockCategory
@@ -113,23 +199,23 @@ public class LockingProcessInfo : INotifyPropertyChanged
 
     public string CategoryBadge => Category switch
     {
-        LockCategory.UserApp => "แอปทั่วไป",
-        LockCategory.Explorer when IsExplorerFactoryHelper => "Explorer Helper (ปิดได้อย่างปลอดภัย)",
-        LockCategory.Explorer => "Explorer (ปิดเฉพาะหน้าต่าง)",
-        LockCategory.WindowsService => "Windows Service / COM",
-        LockCategory.SecurityProtected => "แอนตี้ไวรัส / ป้องกันตัวเอง (ปิดไม่ได้)",
-        LockCategory.SystemCritical => "ระบบ (ห้ามปิด)",
-        _ => "อื่นๆ"
+        LockCategory.UserApp => LocalizationService.Instance.Get("CatUserApp"),
+        LockCategory.Explorer when IsExplorerFactoryHelper => LocalizationService.Instance.Get("CatExplorerHelper"),
+        LockCategory.Explorer => LocalizationService.Instance.Get("CatExplorer"),
+        LockCategory.WindowsService => LocalizationService.Instance.Get("CatService"),
+        LockCategory.SecurityProtected => LocalizationService.Instance.Get("CatSecurity"),
+        LockCategory.SystemCritical => LocalizationService.Instance.Get("CatSystem"),
+        _ => "Other"
     };
 
     public string CategoryHint => Category switch
     {
-        LockCategory.UserApp => "จะส่งคำสั่งปิดหน้าต่างอย่างสุภาพก่อน หากไม่ตอบสนองจึงจะยุติโปรเซส",
-        LockCategory.Explorer when IsExplorerFactoryHelper => "เป็นโปรเซสย่อยของ Explorer (/factory) สามารถปิดได้โดยไม่กระทบ Taskbar หรือหน้าจอหลัก",
-        LockCategory.Explorer => "จะปิดเฉพาะหน้าต่าง File Explorer ที่เปิดไดรฟ์นี้อยู่ (ไม่ปิด Taskbar)",
-        LockCategory.WindowsService => "เป็นเซอร์วิสเบื้องหลังของ Windows (เช่น COM Surrogate / Thumbnail / Indexer) ปิดได้ปลอดภัย",
-        LockCategory.SecurityProtected => "เป็นเซอร์วิสแอนตี้ไวรัส/ไฟร์วอลล์ที่มีระบบป้องกันตัวเอง (Windows ไม่อนุญาตให้สั่ง Kill) — แนะนำให้กดปุ่ม \"Flush + Dismount & Eject\" แทน",
-        LockCategory.SystemCritical => "โปรเซสสำคัญของระบบปฏิบัติการ (PID 4) ห้ามสั่งปิด — กดปุ่ม \"Flush + Dismount & Eject\" แทนได้",
+        LockCategory.UserApp => LocalizationService.Instance.Get("HintUserApp"),
+        LockCategory.Explorer when IsExplorerFactoryHelper => LocalizationService.Instance.Get("HintExplorerHelper"),
+        LockCategory.Explorer => LocalizationService.Instance.Get("HintExplorer"),
+        LockCategory.WindowsService => LocalizationService.Instance.Get("HintService"),
+        LockCategory.SecurityProtected => LocalizationService.Instance.Get("HintSecurity"),
+        LockCategory.SystemCritical => LocalizationService.Instance.Get("HintSystem"),
         _ => string.Empty
     };
 
@@ -137,18 +223,21 @@ public class LockingProcessInfo : INotifyPropertyChanged
     {
         get
         {
-            if (LockedPaths.Count == 0) return "(ถือ Handle ระดับ Volume / โฟลเดอร์ราก)";
-            var shown = LockedPaths.Take(5).ToList();
-            if (LockedPaths.Count > 5)
-            {
-                shown.Add($"... และอีก {LockedPaths.Count - 5} รายการ");
-            }
+            if (LockedPaths.Count == 0) return "(Volume / Root handle)";
+            var shown = LockedPaths.Take(3).ToList();
+            if (LockedPaths.Count > 3)
+                shown.Add($"+{LockedPaths.Count - 3} more...");
             return string.Join(Environment.NewLine, shown);
         }
     }
 
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(CategoryBadge));
+        OnPropertyChanged(nameof(CategoryHint));
+    }
 
+    public event PropertyChangedEventHandler? PropertyChanged;
     protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }

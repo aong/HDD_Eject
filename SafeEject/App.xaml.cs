@@ -17,7 +17,6 @@ public partial class App : System.Windows.Application
     private Icon? _trayIcon;
     private MainWindow? _mainWindow;
 
-    // Cached snapshots so right-clicking the System Tray never blocks the UI thread
     private volatile List<ExternalDiskInfo> _cachedDisks = new();
     private volatile bool _cachedStartupEnabled;
 
@@ -36,12 +35,20 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        // Prevent WPF DirectX black-window bug on hybrid GPU laptops (e.g. after sleep or hidden tray start)
+        // Prevent WPF DirectX black-window bug on hybrid GPU laptops after sleep or hidden tray start
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
         base.OnStartup(e);
 
-        // Silent CLI flags used by the Windows Installer / Uninstaller
+        // 1. On-demand elevated helper mode (Store-compliant: only invoked when user clicks Deep Unlock)
+        if (e.Args.Length >= 3 && e.Args[0].Equals("--admin-action", StringComparison.OrdinalIgnoreCase))
+        {
+            int code = AdminHelperService.ExecuteElevatedAction(e.Args[1], e.Args[2]);
+            Shutdown(code);
+            return;
+        }
+
+        // 2. Silent CLI flags used by standalone Windows Installer / Uninstaller
         if (e.Args.Any(a => a.Equals("--install-startup", StringComparison.OrdinalIgnoreCase)))
         {
             var (ok, _) = StartupService.SetEnabled(true);
@@ -60,7 +67,7 @@ public partial class App : System.Windows.Application
         if (!createdNew)
         {
             System.Windows.MessageBox.Show(
-                "SafeEject กำลังทำงานอยู่ใน System Tray (มุมขวาล่าง) แล้วครับ",
+                LocalizationService.Instance.Get("AlreadyRunning"),
                 "SafeEject",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -68,13 +75,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        // Enable SeDebugPrivilege for accurate cross-process handle inspection
+        // Enable SeDebugPrivilege if already elevated (silently no-op in Standard User mode)
         Win32Native.EnableDebugPrivilege();
 
         _mainWindow = new MainWindow(this);
         SetupTrayIcon();
 
-        // Warm up cached disk list and startup status in the background (never block UI thread)
         _ = Task.Run(() =>
         {
             try { _cachedDisks = DiskService.GetExternalDisks(); } catch { }
@@ -97,7 +103,7 @@ public partial class App : System.Windows.Application
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "SafeEject — ถอด External HDD อย่างปลอดภัย",
+            Text = "SafeEject",
             Visible = true
         };
 
@@ -116,22 +122,22 @@ public partial class App : System.Windows.Application
 
     private void RebuildTrayMenu(Forms.ContextMenuStrip menu)
     {
+        var L = LocalizationService.Instance;
         menu.Items.Clear();
 
-        var header = new Forms.ToolStripMenuItem("External Drives ที่เชื่อมต่ออยู่") { Enabled = false };
-        menu.Items.Add(header);
+        menu.Items.Add(new Forms.ToolStripMenuItem(L.TrayHeader) { Enabled = false });
 
         var disks = _cachedDisks;
         if (disks.Count == 0)
         {
-            menu.Items.Add(new Forms.ToolStripMenuItem("  (ไม่พบ External HDD / USB)") { Enabled = false });
+            menu.Items.Add(new Forms.ToolStripMenuItem(L.TrayNoDrives) { Enabled = false });
         }
         else
         {
             foreach (var disk in disks)
             {
                 var captured = disk;
-                var label = $"⏏ Eject {disk.DriveLettersSummary} — {disk.FriendlyName} ({disk.TotalSizeFormatted})";
+                var label = $"⏏ {L.BtnEject} {disk.DriveLettersSummary} — {disk.FriendlyName} ({disk.TotalSizeFormatted})";
                 var item = new Forms.ToolStripMenuItem(label);
                 item.Click += async (_, _) =>
                 {
@@ -140,7 +146,7 @@ public partial class App : System.Windows.Application
                         ShowMainWindow();
                         if (_mainWindow is not null)
                         {
-                            await _mainWindow.ExecuteSafeEjectFlowAsync(captured);
+                            await _mainWindow.SmartEjectDiskAsync(captured);
                         }
                     });
                 };
@@ -150,17 +156,17 @@ public partial class App : System.Windows.Application
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var openItem = new Forms.ToolStripMenuItem("เปิดหน้าต่าง SafeEject");
+        var openItem = new Forms.ToolStripMenuItem(L.TrayOpen);
         openItem.Click += (_, _) => Dispatcher.BeginInvoke(ShowMainWindow);
         menu.Items.Add(openItem);
 
-        var refreshItem = new Forms.ToolStripMenuItem("รีเฟรชรายการไดรฟ์");
+        var refreshItem = new Forms.ToolStripMenuItem(L.TrayRefresh);
         refreshItem.Click += (_, _) => Dispatcher.BeginInvoke(() => _ = _mainWindow?.RefreshDisksAsync());
         menu.Items.Add(refreshItem);
 
-        var startupItem = new Forms.ToolStripMenuItem("เปิดอัตโนมัติตอนบูต Windows")
+        var startupItem = new Forms.ToolStripMenuItem(L.TrayStartup)
         {
-            Checked = _cachedStartupEnabled
+            Checked = !StartupService.IsRunningAsMsix() && _cachedStartupEnabled
         };
         startupItem.Click += (_, _) =>
         {
@@ -168,11 +174,11 @@ public partial class App : System.Windows.Application
             _ = Task.Run(() =>
             {
                 var (ok, msg) = StartupService.SetEnabled(target);
-                if (ok) _cachedStartupEnabled = target;
+                if (ok && !StartupService.IsRunningAsMsix()) _cachedStartupEnabled = target;
                 Dispatcher.BeginInvoke(() =>
                 {
                     _ = _mainWindow?.SyncStartupCheckboxAsync();
-                    ShowTrayNotification(ok ? "ตั้งค่า Startup" : "ตั้งค่า Startup ไม่สำเร็จ", msg, isError: !ok);
+                    ShowTrayNotification("SafeEject", msg, isError: !ok);
                 });
             });
         };
@@ -180,11 +186,10 @@ public partial class App : System.Windows.Application
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var exitItem = new Forms.ToolStripMenuItem("ออกจากโปรแกรม");
+        var exitItem = new Forms.ToolStripMenuItem(L.TrayExit);
         exitItem.Click += (_, _) => Dispatcher.BeginInvoke(ExitApplication);
         menu.Items.Add(exitItem);
 
-        // Refresh cache in background for next menu open (0ms UI block)
         _ = Task.Run(() =>
         {
             try { _cachedDisks = DiskService.GetExternalDisks(); } catch { }
@@ -223,7 +228,6 @@ public partial class App : System.Windows.Application
             _mainWindow.WindowState = WindowState.Normal;
         _mainWindow.Activate();
 
-        // Refresh asynchronously AFTER window is visible so UI paints immediately
         _ = _mainWindow.RefreshDisksAsync();
         _ = _mainWindow.SyncStartupCheckboxAsync();
     }
